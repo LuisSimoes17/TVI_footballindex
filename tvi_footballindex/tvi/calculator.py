@@ -1,4 +1,5 @@
 import pandas as pd
+import numpy as np
 from tvi_footballindex.utils import helpers
 
 def calculate_tvi(
@@ -14,7 +15,10 @@ def calculate_tvi(
     C=90/44,
     zone_map=[[2, 4, 6],
               [1, 3, 5], 
-              [2, 4, 6]]
+              [2, 4, 6]],
+    weight_by_quantiles=True,
+    q_values=None,     # precomputed quantiles (per action, not per action-zone)
+    q_level=0.95
 ):
     """
     Calculate the Tactical Versatility Index (TVI) for players based on their actions and playtime.
@@ -37,14 +41,19 @@ def calculate_tvi(
         C (float, optional): Scaling constant for TVI calculation. Higher values increase scores.
             Defaults to 90/44 ≈ 2.05.
         zone_map (list, optional): 2D list defining pitch zones. If None, uses default 3x3 grid.
+        weight_by_quantiles (bool, optional): Whether to weight actions by rarity. Defaults to True.
+        q_values (dict, optional): Precomputed quantiles per action type. If None, calculated from data.
+        q_level (float, optional): Quantile level for rarity calculation. Defaults to 0.95.
 
     Returns:
-        pd.DataFrame: DataFrame with TVI scores and metrics for each player-game combination.
-            Key columns:
-            - action_diversity: Number of unique action-zone combinations
-            - TVI: Main versatility score (0-1, higher = more versatile)
-            - TVI_entropy: Alternative entropy-based score
-            - shannon_entropy: Raw entropy of action distribution
+        tuple: (tvi_df, quantiles_dict) where:
+            - tvi_df (pd.DataFrame): DataFrame with TVI scores and metrics for each player-game combination.
+                Key columns:
+                - action_diversity: Weighted sum of unique action-zone combinations
+                - TVI: Main versatility score (0-1, higher = more versatile)
+                - TVI_entropy: Alternative entropy-based score
+                - shannon_entropy: Raw entropy of action distribution
+            - quantiles_dict (dict or None): Computed quantiles per action type (if weight_by_quantiles=True)
 
     Raises:
         KeyError: If required columns are missing from input DataFrames.
@@ -69,6 +78,12 @@ def calculate_tvi(
     if playtime_df.empty:
         raise ValueError("playtime_df cannot be empty")
     
+    if not 0 < q_level < 1:
+        raise ValueError(f"q_level must be between 0 and 1, got {q_level}")
+    
+    if C <= 0:
+        raise ValueError(f"Scaling constant C must be positive, got {C}")
+    
     # Check required columns
     required_event_cols = [player_id_col, event_name_col, x_col, y_col, game_id_col, team_id_col]
     required_playtime_cols = [player_id_col, playtime_col, game_id_col, team_id_col]
@@ -80,14 +95,6 @@ def calculate_tvi(
         raise KeyError(f"Missing columns in events_df: {missing_event_cols}")
     if missing_playtime_cols:
         raise KeyError(f"Missing columns in playtime_df: {missing_playtime_cols}")
-
-    # Use default zone map if none provided
-    if zone_map is None:
-        zone_map = [
-            [2, 4, 6],
-            [1, 3, 5], 
-            [2, 4, 6]
-        ]
 
     # Work with copies to avoid modifying originals
     events = events_df.copy()
@@ -116,10 +123,50 @@ def calculate_tvi(
         values='count'
     ).fillna(0).reset_index()
 
-    # Calculate action diversity (number of unique action-zone combinations)
+    # clip event-zone counts
     event_zone_cols = [col for col in tvi.columns 
                        if col not in [game_id_col, team_id_col, player_id_col]]
-    tvi['action_diversity'] = tvi[event_zone_cols].clip(upper=1).sum(axis=1)
+    event_zone_cols_clipped = [x+'_clipped' for x in event_zone_cols]
+    tvi[event_zone_cols_clipped] = tvi[event_zone_cols].clip(upper=1)
+
+    # --- Weighting ---
+    if weight_by_quantiles:
+        # compute action-level quantiles if not supplied
+        if q_values is None:
+            
+            # Calculate quantiles based on action-zone combination counts
+            action_zone_counts = events_grouped\
+                .groupby([game_id_col, team_id_col, player_id_col, event_name_col])['count'].sum()
+            
+            action_q95 = (action_zone_counts
+                        .groupby(event_name_col)
+                        .quantile(q_level))
+            
+            # Handle zero quantiles by setting a small positive value
+            action_q95 = action_q95.replace(0, 1.0)
+        else:
+            action_q95 = pd.Series(q_values)
+    
+        # Convert to weights (inverse)
+        action_weights = 1 / action_q95
+        # Normalize weights to sum to number of actions
+        action_weights = action_weights * (len(action_weights) / action_weights.sum())
+        
+        # map weights back to event-zones
+        weights_map = {
+            col: action_weights['_'.join(col.replace('_clipped', '').split('_')[:-1])]
+            for col in event_zone_cols_clipped
+        }
+
+        weighted_div = tvi[event_zone_cols_clipped].mul(pd.Series(weights_map), axis=1)
+        tvi['action_diversity'] = weighted_div.sum(axis=1)
+
+    else:
+        # simple count of covered action-zones
+        tvi['action_diversity'] = (tvi[event_zone_cols_clipped] > 0).sum(axis=1)
+        action_q95 = None  # no quantiles needed
+    
+    tvi.drop(columns=event_zone_cols_clipped, inplace=True)
 
     # Calculate Shannon entropy for alternative TVI measure
     def calculate_player_entropy(row):
@@ -151,7 +198,7 @@ def calculate_tvi(
     )
     tvi['TVI'] = tvi['TVI'].clip(upper=1)
 
-    return tvi
+    return tvi, action_q95.to_dict() if action_q95 is not None else None
 
 
 def aggregate_tvi_by_player(

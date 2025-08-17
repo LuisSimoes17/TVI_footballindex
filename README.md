@@ -13,6 +13,7 @@ The Tactical Versatility Index measures player versatility by:
 - **Time Normalization**: Adjusting for actual playing time
 
 Higher TVI scores indicate more versatile players who contribute across multiple areas and action types.
+The contribution of each action can be optionally weighted by action rarity (quantiles), giving higher weights to the "action diversity" score for players that perform less common actions.
 
 ## Installation
 
@@ -153,7 +154,7 @@ tvi_results = calculate_tvi(all_actions, playtime_df)
 
 The main metrics returned are:
 
-- **`action_diversity`**: Number of unique action-zone combinations
+- **`action_diversity`**: Weighted or unweighted count of unique action-zone combinations, depending on configuration
 - **`TVI`**: Main versatility score (0-1, higher = more versatile)  
 - **`TVI_entropy`**: Alternative entropy-based score (optional)
 - **`shannon_entropy`**: Raw entropy of action distribution
@@ -173,6 +174,9 @@ Calculate TVI scores for each player in each game.
 - `x_col`, `y_col` (str): Column names for coordinates (default: 'x', 'y')
 - `C` (float): Scaling constant (default: 90/44 ≈ 2.05)
 - `zone_map` (list): Grid defining pitch zones
+- `weight_by_quantiles` (bool): If True, actions are weighted by rarity (inverse Q95). Default: True
+- `q_values` (dict): Pre-computed action quantiles (per action type). If None, computed on the fly.
+- `q_level` (float): Quantile level for rarity weighting (default: 0.95).
 
 **Returns:** DataFrame with TVI scores per player per game
 

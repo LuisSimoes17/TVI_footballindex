@@ -3,7 +3,7 @@ from tvi_footballindex.parsing import f24_parser
 from tvi_footballindex.tvi import calculator
 
 # Define paths
-file_name = "ENG-Premier League_24-25"
+file_name = "PRT-PrimeiraLiga_24-25"
 f24_file_path = f"examples/data/F24 - CSVs/{file_name}_events.csv"
 
 # 1. Parse F24 data
@@ -25,19 +25,20 @@ dribbles = f24_parser.get_dribbles(event_df, from_processed=True)
 
 # Offensive Actions
 key_passes = f24_parser.get_key_passes(event_df, from_processed=True)
-deep_completions = f24_parser.get_deep_completions(event_df, from_processed=True)
+#deep_completions = f24_parser.get_deep_completions(event_df, from_processed=True)
 shots_on_target = f24_parser.get_shots_on_target(event_df, from_processed=True)
 
 # Combine all actions into a single DataFrame
 all_metric_events = pd.concat([
-    interceptions, tackles, aerials, progressive_passes, dribbles, key_passes, deep_completions, shots_on_target
+    interceptions, tackles, aerials, progressive_passes, dribbles, key_passes, shots_on_target#, deep_completions
 ])
 all_metric_events['player_id'] = all_metric_events['player_id'].astype(int).astype(str)
 
 # Calculate TVI
-tvi_df = calculator.calculate_tvi(
+tvi_df, q95_values = calculator.calculate_tvi(
     events_df=all_metric_events, 
-    playtime_df=play_time
+    playtime_df=play_time,
+    C = 90/38
 )
 
 # Aggregate TVI by player
@@ -55,7 +56,7 @@ aggregated_tvi['player_id'] = aggregated_tvi['player_id'].astype(int)
 tvi_final = pd.merge(player_names, aggregated_tvi, on='player_id', how='right')
 
 # write the final DataFrame to a CSV file
-tvi_final.sort_values('TVI', ascending=False).to_csv(f"./examples/data/output/{file_name}_TVI.csv", index=False)
+tvi_final.sort_values('TVI', ascending=False).to_csv(f"./examples/data/output/withoutDeepCompletion_withWeights/{file_name}_TVI.csv", index=False)
 
 # Filter out goalkeepers and players with low playtime
 tvi_final = tvi_final[tvi_final['position'] != 'Goalkeeper']

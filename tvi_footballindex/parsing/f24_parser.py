@@ -204,7 +204,7 @@ def parsef24_csv(F24file):
     Parameters:
     -----------
     F24file : str
-        Name of the CSV file to parse
+        Name of the CSV file to parse or pandas DataFrame containing the events.
         
     Returns:
     --------
@@ -215,7 +215,7 @@ def parsef24_csv(F24file):
     print(f"Processing: {F24file}")
 
     # Read CSV file
-    events_df = pd.read_csv(F24file)
+    events_df = F24file.copy() if isinstance(F24file, pd.DataFrame) else pd.read_csv(F24file)
     
     # Parse qualifiers if they exist as JSON strings
     if "qualifiers" in events_df.columns:
